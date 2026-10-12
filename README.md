@@ -1,11 +1,6 @@
 # Reproducibility repository: LLM agents in public-good experiments
 
-This is the minimal companion code repository for the main corrected
-Oechssler--Reischmann--Sofianos (ORS 2022) public-good experiments. It contains
-the game and mechanism definitions, agent/parser/client code, the sweep driver,
-the exact main design manifest, metric computation, and small verification
-scripts. It intentionally excludes collected outputs, logs, plots, generated
-configs, API ledgers, private credentials, and unrelated pilot code.
+This is the code for the _Cooperation Is Not Competence - Conditional Commitments in LLM Public-Good Games (2026)_ paper. ([Link](https://openreview.net/forum?id=kPlDB7wb0V&referrer=%5Bthe%20profile%20of%20Moritz%20Rengert%5D(%2Fprofile%3Fid%3D~Moritz_Rengert1)))
 
 ## Layout
 
