@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.venv/
+model_snapshots/
+outputs/
+data/*.csv
+data/*.jsonl
+data/*.json
+*.log
+thesis/images/
+dataset/
+baseline.csv

@@ -1,64 +1,50 @@
-# Reproducibility repository: LLM agents in public-good experiments
+# Cooperation by Design
+Experiments on cooperation among language-model agents in public-good and common-pool-resource games. The study compares contribution mechanisms, human benchmarks, fixed partners, prompts, memory, and decision aids.
 
-This is the code for the _Cooperation Is Not Competence - Conditional Commitments in LLM Public-Good Games (2026)_ paper. ([Link](https://openreview.net/forum?id=kPlDB7wb0V&referrer=%5Bthe%20profile%20of%20Moritz%20Rengert%5D(%2Fprofile%3Fid%3D~Moritz_Rengert1)))
+The [dataset](https://huggingface.co/datasets/moritzrengert1/CooperationByDesign) contains the decision records and analysis inputs.
 
-## Layout
+## Reproduce the thesis tables
+Download the dataset and run the check with Python 3.11 or later:
+```s
+uvx --from huggingface_hub hf download moritzrengert1/CooperationByDesign \
+  --repo-type dataset --local-dir dataset
+python3 scripts/verify_thesis_tables.py dataset/data/thesis
+python3 scripts/verify_thesis_export.py dataset/data/thesis
+python3 scripts/verify_recovery_summary.py dataset/data/thesis
+python3 scripts/verify_thesis_traces.py dataset/data/thesis
+```
+The first check compares early, late, and overall welfare in 987 public-good cells against the thesis's saved cell table. The other checks cover run counts, payoffs, paired recovery summaries, and alignment of saved model and tool traces. To summarize a panel separately:
+```sh
+python3 scripts/summarize_thesis_decisions.py \
+  dataset/data/thesis/decisions/baseline.jsonl.gz baseline.csv
+```
+The dataset card documents panel coverage, selection, and the remaining reproducibility limits. `thesis/README.md` describes the annotation figures.
 
-- `src/games/`, `src/mechanisms/`: executable game and mechanism rules.
-- `src/agents.py`, `src/llm.py`, `src/runner.py`: decision parsing, model
-  client, and experiment runner.
-- `configs/ors_2022_main.yaml`: five-repetition ORS design with VCM, SCCM,
-  CCM, and fixed-player conditions.
-- `scripts/run_ro_open_models_sweep.py`: offline vLLM sweep orchestration.
-- `scripts/simple_new_metrics.py`: the paper's metric framework.
-- `scripts/verify_*.py`: rule and normalized-welfare checks.
-- `data/`: pointer/instructions for the companion Hugging Face data release.
-
-## Setup
-
-Install with `uv sync --locked`. The lockfile records the environment used by
-the project. The sweep additionally requires compatible local model snapshots
-under `model_snapshots/` (or `MODEL_SNAPSHOT_ROOT`) and a vLLM installation
-compatible with the selected hardware. No credentials or endpoints are stored
-in this repository.
-
-## Reproduce analysis
-
-Place the released data files in `data/` or set `LLM_PGG_OUTPUTS` to a local
-directory containing the analysis inputs, then run:
-
-```bash
-uv run python scripts/simple_new_metrics.py
+## Repository
+```t
+├── configs/                 Experiment configurations
+├── data/                    Dataset link
+├── scripts/                 Analysis, export, and verification scripts
+├── src/                     Game and agent code
+│   ├── analysis/            Metrics
+│   ├── games/               Game rules
+│   └── mechanisms/          Contribution mechanisms
+├── thesis/                  Annotation analysis and verification
+│   ├── analysis/            Plotting scripts and locked environment
+│   ├── README.md            Figure reproduction instructions
+│   └── verify_annotation_aggregates.py
+├── pyproject.toml           Python dependencies
+└── uv.lock                  Locked dependencies
 ```
 
-The exact released observations are the authoritative input for the paper.
-The metric script writes derived results below the selected output directory;
-generated results are not tracked here.
-
-## Re-run inference
-
-After installing the required model snapshots and starting the local vLLM
-servers, render or run the configured sweep:
-
-```bash
-uv run python scripts/run_ro_open_models_sweep.py \
-  --manifest configs/ors_2022_main.yaml --render-configs-only
+## Citation
+If you use this repository or the dataset, please cite the workshop paper:
+```bibtex
+@misc{rengert2026cooperation,
+  title        = {Cooperation Is Not Competence - Conditional Commitments in LLM Public-Good Games},
+  author       = {Rengert, Moritz and Heitzig, Jobst and Asano, Yuki M.},
+  year         = {2026},
+  howpublished = {AI4GOOD Workshop at NeurIPS 2026},
+  url          = {https://openreview.net/forum?id=kPlDB7wb0V}
+}
 ```
-
-The full sweep is computationally expensive. The manifest preserves the fixed
-game rules, prompt treatment, seeds, repetitions, chain count, period count,
-and fixed-player design; do not alter these when claiming replication.
-
-## Verification
-
-```bash
-uv run python scripts/verify_normalized_welfare.py
-uv run python scripts/verify_ro_2022_mechanisms.py
-```
-
-Model-provider snapshots, serving templates, hardware, and external API
-versions can affect generated decisions. Therefore inference reruns are a
-replication aid, while the released decision tables support exact reanalysis
-of the paper's reported runs.
-
-Release: 2026-08-28.

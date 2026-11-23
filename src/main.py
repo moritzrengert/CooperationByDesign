@@ -27,6 +27,7 @@ def main() -> None:
     runner = ExperimentRunner(
         llm=llm,
         config_path=args.config,
+        decision_protocol_version=config["model"].get("decision_protocol_version", 1),
         **config["experiment"],
     )
     runner.run()

@@ -1,6 +1,8 @@
 from typing import Any, Optional
 
 from src.scratchpad import ScratchpadComponent
+from src.calculator import CalculatorComponent
+from src.policy_simulator import PolicySimulatorComponent
 
 
 class AgentComponents:
@@ -13,10 +15,22 @@ class AgentComponents:
         config = config or {}
         if not isinstance(config, dict):
             raise ValueError("agent_components must be a mapping.")
-        unknown = set(config) - {ScratchpadComponent.name}
+        unknown = set(config) - {ScratchpadComponent.name, CalculatorComponent.name, PolicySimulatorComponent.name}
         if unknown:
             raise ValueError(f"Unknown agent components: {sorted(unknown)}")
-        return cls([ScratchpadComponent.from_config(config.get(ScratchpadComponent.name))])
+        components = [
+            ScratchpadComponent.from_config(config.get(ScratchpadComponent.name)),
+            # Interactive tools run after the scratchpad so their query-only
+            # branch does not require scratchpad/final-action keys.
+            CalculatorComponent.from_config(config.get(CalculatorComponent.name)),
+            PolicySimulatorComponent.from_config(config.get(PolicySimulatorComponent.name)),
+        ]
+        interactive = [component.name for component in components if component.enabled and component.name in {
+            CalculatorComponent.name, PolicySimulatorComponent.name,
+        }]
+        if len(interactive) > 1:
+            raise ValueError(f"Only one interactive decision tool may be enabled; found {interactive}")
+        return cls(components)
 
     def configuration(self) -> dict[str, Any]:
         return {component.name: component.configuration() for component in self._all}
@@ -36,9 +50,26 @@ class AgentComponents:
         return prompt
 
     def augment_schema(self, schema: dict[str, Any]) -> dict[str, Any]:
+        return self.augment_schema_for_observation(schema, {})
+
+    def augment_schema_for_observation(self, schema: dict[str, Any], observation: dict[str, Any]) -> dict[str, Any]:
         for component in self._enabled:
-            component.augment_schema(schema)
+            if component.name in {CalculatorComponent.name, PolicySimulatorComponent.name}:
+                component.augment_schema(schema, observation)
+            else:
+                component.augment_schema(schema)
         return schema
+
+    def calculator(self) -> CalculatorComponent | None:
+        return next((c for c in self._enabled if c.name == CalculatorComponent.name), None)
+
+    def interactive_tool(self) -> CalculatorComponent | PolicySimulatorComponent | None:
+        return next(
+            (component for component in self._enabled if component.name in {
+                CalculatorComponent.name, PolicySimulatorComponent.name,
+            }),
+            None,
+        )
 
     def outputs(self, parsed: dict[str, Any]) -> dict[str, object]:
         return {component.name: component.output(parsed) for component in self._enabled}

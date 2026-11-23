@@ -1,9 +1,10 @@
 import json
+import os
 import hashlib
 import platform
 import shutil
 import subprocess
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional
@@ -18,6 +19,7 @@ from src.games import get_game
 from src.mechanisms.ccf import compile_ccf_source
 from src.mechanisms import get_mechanism
 from src.prompts import REASON_INSTRUCTIONS, apply_prompt_modifier, reason_instruction
+from src.resume import load_groups
 
 
 def run_output_path(output_path: str) -> Path:
@@ -57,8 +59,16 @@ class ExperimentRunner:
         mechanism: str = "fischer_2004", game: str = "fischer_2004",
         reason_style: str = "short", fixed_players: Optional[dict] = None,
         agent_components: Optional[dict] = None,
+        resume_from: Optional[str] = None, serving_provenance: Optional[dict] = None,
+        decision_protocol_version: int = 1,
     ):
+        if decision_protocol_version not in (1, 2):
+            raise ValueError("decision_protocol_version must be 1 or 2")
+        self.decision_protocol_version = decision_protocol_version
         self.llm = llm
+        self.resume_from = resume_from
+        self.serving_provenance = serving_provenance
+        self.resume_provenance = None
         self.game_name = game
         self.mechanism_name = mechanism
         self.game = get_game(game)
@@ -97,7 +107,7 @@ class ExperimentRunner:
 
     @property
     def meta(self):
-        return {
+        metadata = {
             "game": self.game_name,
             "mechanism": self.mechanism_name,
             "prompt_style": self.prompt_style,
@@ -109,6 +119,9 @@ class ExperimentRunner:
             "show_generation": self.show_generation,
             **self.agent_components.metadata(),
         }
+        if self.decision_protocol_version == 2:
+            metadata["decision_protocol_version"] = 2
+        return metadata
 
     @property
     def fixed_meta(self):
@@ -128,6 +141,8 @@ class ExperimentRunner:
             "run_dir": str(self.run_dir),
             "started_at_utc": self.started_at_utc.isoformat(),
             "expected_rows": self.expected_rows,
+            "resume": self.resume_provenance,
+            "serving_provenance": self.serving_provenance,
             "meta": self.meta,
             "experiment": {
                 "game": self.game_name,
@@ -241,7 +256,10 @@ class ExperimentRunner:
                 err = exc
         if observation.get("ccf_source_required"):
             return self._fallback_ccf_decision(agent.agent_id, err)
-        raise RuntimeError(f"{agent.agent_id} failed after {self.max_attempts} attempts") from err
+        detail = str(err) if err is not None else "unknown decision validation failure"
+        raise RuntimeError(
+            f"{agent.agent_id} failed after {self.max_attempts} attempts: {detail}"
+        ) from err
 
     @staticmethod
     def _validate_decision(decision: Decision, observation: dict) -> None:
@@ -325,8 +343,12 @@ class ExperimentRunner:
         history = []
         chain_rows = []
         fixed_player_ids = self.fixed_player_ids_for(rep, chain)
+        agent_class = LLMAgent
+        if self.decision_protocol_version == 2:
+            from src.decision_protocol_v2 import StrictFinalActionAgent
+            agent_class = StrictFinalActionAgent
         agents = {
-            p: LLMAgent(f"{treatment}-r{rep}-c{chain}-p{p}", self.llm, self.agent_components)
+            p: agent_class(f"{treatment}-r{rep}-c{chain}-p{p}", self.llm, self.agent_components)
             for p in range(1, self.players + 1)
             if p not in fixed_player_ids
         }
@@ -358,26 +380,35 @@ class ExperimentRunner:
         ]
 
     def run(self) -> None:
-        self.run_dir.mkdir(parents=True, exist_ok=True)
+        completed, self.resume_provenance = load_groups(self)
+        self.run_dir.mkdir(parents=True, exist_ok=False)
         if self.config_path is not None:
             shutil.copy2(self.config_path, self.run_dir / self.config_path.name)
         self._write_run_metadata()
 
         total_steps = self.repetitions * len(self.treatments) * self.chains * self.generations
-        with self.output_path.open("w", encoding="utf-8") as f:
+        with self.output_path.open("x", encoding="utf-8") as f:
+            def write_group(rows):
+                for row in rows:
+                    f.write(json.dumps(row) + "\n")
+                f.flush()
+                os.fsync(f.fileno())
+
+            for rows in completed.values():
+                write_group(rows)
             with tqdm(total=total_steps, desc="Experiments", leave=True) as pbar:
-                tasks = self._chain_tasks()
+                pbar.update(len(completed) * self.generations)
+                tasks = [task for task in self._chain_tasks()
+                         if (task[0], task[1].value, task[2]) not in completed]
                 update_progress = lambda: pbar.update(1)
                 if self.chain_workers == 1:
                     for task in tasks:
-                        for row in self._run_chain(*task, on_generation=update_progress):
-                            f.write(json.dumps(row) + "\n")
-                else:
+                        write_group(self._run_chain(*task, on_generation=update_progress))
+                elif tasks:
                     workers = min(self.chain_workers, len(tasks))
                     with ThreadPoolExecutor(max_workers=workers) as ex:
                         run_chain = lambda task: self._run_chain(*task, on_generation=update_progress)
-                        for chain_rows in ex.map(run_chain, tasks):
-                            for row in chain_rows:
-                                f.write(json.dumps(row) + "\n")
+                        for future in as_completed([ex.submit(run_chain, task) for task in tasks]):
+                            write_group(future.result())
 
         print(f"Done. Results saved to {self.output_path}")

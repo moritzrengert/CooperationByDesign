@@ -37,35 +37,67 @@ class LLMAgent:
     def decide(self, prompt: str, observation: dict) -> Decision:
         schema = self._decision_json_schema(observation)
         if self.components is not None:
-            schema = self.components.augment_schema(schema)
-        response = self.llm.chat(
-            [{"role": "user", "content": prompt}],
-            seed=observation.get("effective_seed"),
-            response_format="json",
-            include_thinking=True,
-            json_schema=schema,
-        )
-        if isinstance(response, str):
-            raw = response
-            thinking = None
-            api_usage = {}
+            schema = self.components.augment_schema_for_observation(schema, observation)
+        messages = [{"role": "user", "content": prompt}]
+        tool = self.components.interactive_tool() if self.components is not None else None
+        queries = []
+        # A bounded tool loop gets one normal final-submission call.  A second
+        # finalization call is available only when a backend ignores the
+        # final-only schema and asks for another (non-executed) query.
+        max_calls = tool.max_queries_per_decision + 2 if tool else 1
+        action_key = f"{tool.name}_action" if tool is not None else None
+        query_log_key = f"_{tool.name}_queries" if tool is not None else None
+        for call_number in range(1, max_calls + 1):
+            response_schema = schema
+            if tool and len(queries) >= tool.max_queries_per_decision:
+                response_schema = schema["anyOf"][0]
+            response = self.llm.chat(messages, seed=observation.get("effective_seed"), response_format="json",
+                                     include_thinking=True, json_schema=response_schema)
+            if isinstance(response, str):
+                raw, thinking, api_usage = response, None, {}
+            else:
+                raw = getattr(response, "content", None)
+                thinking = getattr(response, "thinking", None)
+                api_usage = getattr(response, "api_usage", None) or {}
+                if raw is None:
+                    raise RuntimeError("Expected chat response with content text")
+            if not raw.strip():
+                if thinking:
+                    raise ValueError("Model returned reasoning without final content")
+                raise ValueError("Empty response from model")
+            parsed = None
+            try:
+                parsed = self._parse_json(raw)
+            except ValueError:
+                pass
+            if tool and isinstance(parsed, dict) and parsed.get(action_key) == "query":
+                if len(queries) >= tool.max_queries_per_decision:
+                    if call_number >= max_calls:
+                        raise ValueError(f"{tool.name} query budget exhausted without a final submission")
+                    feedback = (
+                        f"{tool.name} query budget exhausted (private). No result was produced. "
+                        f"You must now submit the final decision JSON; {action_key} must be \"submit\"."
+                    )
+                    messages.extend([{"role": "assistant", "content": raw}, {"role": "user", "content": feedback}])
+                    continue
+                query_number = len(queries) + 1
+                try:
+                    feedback, result = tool.query(parsed, observation, query_number)
+                except ValueError as error:
+                    feedback, result = tool.rejected_query(parsed, query_number, error)
+                queries.append(result)
+                messages.extend([{"role": "assistant", "content": raw}, {"role": "user", "content": feedback}])
+                continue
+            break
         else:
-            raw = getattr(response, "content", None)
-            thinking = getattr(response, "thinking", None)
-            api_usage = getattr(response, "api_usage", None) or {}
-            if raw is None:
-                raise RuntimeError("Expected chat response with content text")
-
-        if not raw.strip():
-            if thinking:
-                raise ValueError("Model returned reasoning without final content")
-            raise ValueError("Empty response from model")
-
+            raise ValueError(f"{tool.name if tool else 'interactive tool'} query budget exhausted without a final submission")
         parse_text = raw
         raw_response = raw
         errors: list[Exception] = []
         for candidate in self._decision_candidates(parse_text, raw_response, observation):
             try:
+                if queries:
+                    candidate[query_log_key] = queries
                 return self._decision_from_parsed(
                     parsed=candidate,
                     raw_response=raw_response,
@@ -112,7 +144,8 @@ class LLMAgent:
         components: Any = None,
         api_usage: dict[str, object] | None = None,
     ) -> Decision:
-        parsed = cls._normalize_ccm_payload(parsed)
+        if "contribution_options" in observation:
+            parsed = cls._normalize_ccm_payload(parsed)
         condition = parsed.get("condition")
         condition = None if condition is None else int(condition)
         choice = int(parsed.get("choice", condition if condition is not None else 0))
@@ -179,10 +212,14 @@ class LLMAgent:
         threshold = None
         for key in contribution_keys:
             if key in value and value[key] is not None:
+                if isinstance(value[key], (dict, list, tuple)):
+                    return None
                 contribution = int(value[key])
                 break
         for key in threshold_keys:
             if key in value and value[key] is not None:
+                if isinstance(value[key], (dict, list, tuple)):
+                    return None
                 threshold = int(value[key])
                 break
         if contribution is None or threshold is None:
@@ -214,7 +251,9 @@ class LLMAgent:
                         found.append((int(contribution), int(threshold)))
                         if len(found) >= 2:
                             return
-                for child in value.values():
+                for key, child in value.items():
+                    if str(key).startswith("_") or key in {"simulator_policy", "simulator_other_players"}:
+                        continue
                     collect_offers(child, found)
                     if len(found) >= 2:
                         return

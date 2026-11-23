@@ -136,6 +136,10 @@ def build_llm_client(
             num_predict=model_config.get("num_predict"),
         )
     elif provider in {"openai", "openai_compatible", "vllm", "sglang", "tgi"}:
+        client_class = OpenAICompatibleClient
+        if model_config.get("decision_protocol_version") == 2:
+            from src.decision_protocol_v2 import VerifiedThinkingClient
+            client_class = VerifiedThinkingClient
         api_key = model_config.get("api_key", "EMPTY")
         api_key_env = model_config.get("api_key_env")
         if api_key_env:
@@ -144,7 +148,7 @@ def build_llm_client(
                 raise ValueError(
                     f"Required API key environment variable {api_key_env!r} is not set"
                 )
-        client = OpenAICompatibleClient(
+        client = client_class(
             base_url=model_config.get("base_url", "http://127.0.0.1:8000/v1"),
             model=model_config["name"],
             api_key=api_key,
