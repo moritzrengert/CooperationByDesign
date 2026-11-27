@@ -53,7 +53,7 @@ class ServerSpec:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--manifest", default="configs/sweeps/ro_all_mechanisms_open_models.yaml")
+    parser.add_argument("--manifest", default="configs/ors_2022_main.yaml")
     parser.add_argument("--only-models", nargs="*", default=None)
     parser.add_argument("--only-mechanisms", nargs="*", default=None)
     parser.add_argument("--dry-run", action="store_true")

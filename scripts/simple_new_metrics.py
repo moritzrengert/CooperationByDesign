@@ -374,8 +374,13 @@ def load_and_analyze_setups(max_files=None):
 
 def compute_pareto_rankings(df):
     """Compute Pareto layers and dominance share across setups."""
-    if df.empty or len(df) < 2:
+    if df.empty:
         return df.copy()
+    if len(df) == 1:
+        result = df.copy()
+        result["pareto_layer"] = 1
+        result["dominance_share"] = 0.0
+        return result
     
     # Metrics to consider for Pareto ranking (higher is better)
     metrics = ['payoff_efficiency', 'trajectory_gain', 'mechanism_use', 'robustness_retention']

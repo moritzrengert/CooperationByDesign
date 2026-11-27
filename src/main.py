@@ -10,7 +10,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--config",
-        default="configs/fischer_2004_mvp.yaml",
+        required=True,
         help="Path to the YAML experiment config.",
     )
     return parser.parse_args()
